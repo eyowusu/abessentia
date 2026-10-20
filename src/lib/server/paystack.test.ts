@@ -211,6 +211,40 @@ test('fulfill: paid amount must equal the amount computed at initiation', async 
   );
 });
 
+test('fulfill: Paystack returns metadata scalars as strings - equal amounts still record', async () => {
+  // Regression: Paystack serializes metadata values ("8100" not 8100). A strict
+  // !== comparison auto-refunded a paying customer whose amounts were identical.
+  const { postSpy } = mockHttp(
+    async (url) => {
+      if (url.includes('/transaction/verify/'))
+        return verifyPayload({
+          metadata: {
+            ...OUR_METADATA,
+            expected_amount_minor: '10000',
+            shipping_cost: '0',
+            items: [{ product_id: '1', quantity: '1' }],
+          },
+        });
+      throw new Error(`unexpected GET ${url}`);
+    },
+    async (url) => {
+      if (url.includes('/paystack-orders/'))
+        return { data: { order_number: 'AB-1002', order_id: '78' } };
+      throw new Error(`unexpected POST ${url}`);
+    }
+  );
+
+  const result = await fulfillFromReference('abess-ext-order-1', { autoRefund: true });
+  assert.equal(result.success, true);
+  assert.equal(result.status, 'succeeded');
+  // No refund call of any kind.
+  assert.ok(
+    postSpy.mock.calls.every(
+      (c) => !(c.arguments[0] as string).endsWith('/refund')
+    )
+  );
+});
+
 test('fulfill: a retryable PayGlobe failure throws so the caller retries - no refund', async () => {
   // 409 order_in_flight: the webhook and success page arriving together. The
   // losing call must NOT refund - the winner is recording the order right now.

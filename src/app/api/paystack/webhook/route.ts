@@ -18,7 +18,14 @@ export async function POST(request: NextRequest) {
   const signature = request.headers.get('x-paystack-signature');
 
   if (!verifyWebhookSignature(rawBody, signature)) {
-    console.error('Paystack webhook: invalid signature');
+    // Key length (never the key itself) exposes the classic failure: the env var
+    // pasted with a stray character still passes Bearer auth but fails the HMAC,
+    // and "49 chars" in a log line makes that readable at a glance.
+    console.error(
+      'Paystack webhook: invalid signature (signature header present: %s, configured key length: %d)',
+      Boolean(signature),
+      (process.env.PAYSTACK_SECRET_KEY ?? '').trim().length
+    );
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 });
   }
 

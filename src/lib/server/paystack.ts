@@ -13,7 +13,10 @@ import { recordPaidOrder, type OrderItemInput } from './payglobe';
 const PAYSTACK_BASE = 'https://api.paystack.co';
 
 function getSecretKey(): string {
-  const key = process.env.PAYSTACK_SECRET_KEY;
+  // Trim: a stray space/newline pasted into the env var is invisible, still passes
+  // Paystack's Bearer auth (they trim the token server-side), but silently breaks
+  // the webhook HMAC - every signature then verifies as invalid and webhooks 401.
+  const key = process.env.PAYSTACK_SECRET_KEY?.trim();
   if (!key) {
     throw new Error('PAYSTACK_SECRET_KEY is not configured');
   }
@@ -428,11 +431,15 @@ export async function fulfillFromReference(
 
   // Defense-in-depth: the amount actually paid must match the authoritative amount
   // we computed (and stored in metadata) at initiation time.
-  if (meta.expected_amount_minor && tx.amountMinor !== meta.expected_amount_minor) {
+  // Paystack stringifies metadata scalar values on the way back ("8100", not 8100),
+  // so this must compare numerically - a strict !== on the raw value refunded a
+  // paying customer over "expected 8100, paid 8100".
+  const expectedAmountMinor = Number(meta.expected_amount_minor);
+  if (meta.expected_amount_minor && tx.amountMinor !== expectedAmountMinor) {
     return handleFulfillmentFailure(
       reference,
       tx,
-      `Paid amount (${tx.amountMinor}) does not match expected (${meta.expected_amount_minor})`,
+      `Paid amount (${tx.amountMinor}) does not match expected (${expectedAmountMinor})`,
       autoRefund
     );
   }
@@ -453,7 +460,9 @@ export async function fulfillFromReference(
       currency: meta.currency || tx.currency,
       paid_amount: tx.amountMinor,
       shipping_method: meta.shipping_method,
-      shipping_cost: meta.shipping_cost,
+      // Same stringification trap as expected_amount_minor: a "0" string is truthy
+      // and would ship shipping_cost:"0" to PayGlobe instead of omitting it.
+      shipping_cost: Number(meta.shipping_cost) || 0,
       items: meta.items,
     });
 

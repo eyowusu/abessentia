@@ -215,7 +215,7 @@ export async function reserveStock(
   externalOrderId: string,
   items: OrderItemInput[]
 ): Promise<void> {
-  const apiKey = process.env.PAYGLOBE_API_KEY;
+  const apiKey = process.env.PAYGLOBE_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('PAYGLOBE_API_KEY is not configured');
   }
@@ -265,7 +265,7 @@ export async function reserveStock(
  * an aborted checkout does not keep inventory off the shelf until the TTL lapses.
  */
 export async function releaseStock(externalOrderId: string): Promise<void> {
-  const apiKey = process.env.PAYGLOBE_API_KEY;
+  const apiKey = process.env.PAYGLOBE_API_KEY?.trim();
   if (!apiKey) return;
 
   try {
@@ -301,7 +301,7 @@ export async function getOrderStatus(
   orderRef: string,
   customerEmail: string
 ): Promise<OrderStatus | null> {
-  const apiKey = process.env.PAYGLOBE_API_KEY;
+  const apiKey = process.env.PAYGLOBE_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('PAYGLOBE_API_KEY is not configured');
   }
@@ -336,7 +336,7 @@ export type { CustomerOrderSummary };
  * same way whether or not the email has orders, and so do we.
  */
 export async function requestCustomerAccessCode(email: string): Promise<void> {
-  const apiKey = process.env.PAYGLOBE_API_KEY;
+  const apiKey = process.env.PAYGLOBE_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('PAYGLOBE_API_KEY is not configured');
   }
@@ -365,7 +365,7 @@ export async function verifyCustomerAccessCode(
   email: string,
   code: string
 ): Promise<CustomerAccessGrant | null> {
-  const apiKey = process.env.PAYGLOBE_API_KEY;
+  const apiKey = process.env.PAYGLOBE_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('PAYGLOBE_API_KEY is not configured');
   }
@@ -401,7 +401,7 @@ export async function verifyCustomerAccessCode(
 export async function getCustomerOrders(
   accessToken: string
 ): Promise<CustomerOrderSummary[] | null> {
-  const apiKey = process.env.PAYGLOBE_API_KEY;
+  const apiKey = process.env.PAYGLOBE_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('PAYGLOBE_API_KEY is not configured');
   }
@@ -449,7 +449,7 @@ export interface RecordOrderInput {
  * the Paystack payment (that already happened here). Idempotent by external_order_id.
  */
 export async function recordPaidOrder(input: RecordOrderInput) {
-  const apiKey = process.env.PAYGLOBE_API_KEY;
+  const apiKey = process.env.PAYGLOBE_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('PAYGLOBE_API_KEY is not configured');
   }
