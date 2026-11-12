@@ -91,7 +91,17 @@ export async function initializeTransaction(input: InitializeInput) {
 
 export interface VerifiedTransaction {
   status: string;
+  /** What the customer actually paid, minor units. When Paystack passes its
+   * processing fee to the customer this is `requested_amount + fees`. */
   amountMinor: number;
+  /** What we asked Paystack to charge, minor units — the amount sent to
+   * /transaction/initialize. Tamper checks must compare against THIS, not
+   * `amount`: when the merchant account passes processor fees to the customer,
+   * `amount` legitimately exceeds the order total by `fees`. Absent on some
+   * channels, so callers must fall back to `amount`. */
+  requestedAmountMinor: number;
+  /** Paystack's processing fee, minor units. */
+  feesMinor: number;
   currency: string;
   reference: string;
   metadata: PaystackOrderMetadata | null;
@@ -111,9 +121,15 @@ export async function verifyTransaction(reference: string): Promise<VerifiedTran
     throw new Error(res.data?.message || 'Paystack verification failed');
   }
 
+  const amountMinor = Number(data.amount ?? 0);
+  const requestedRaw = Number(data.requested_amount ?? NaN);
   return {
     status: data.status,
-    amountMinor: Number(data.amount ?? 0),
+    amountMinor,
+    // requested_amount is absent (or null) on some transaction types; fall back
+    // to amount so the comparison below stays meaningful there.
+    requestedAmountMinor: Number.isNaN(requestedRaw) ? amountMinor : requestedRaw,
+    feesMinor: Number(data.fees ?? 0),
     currency: String(data.currency ?? '').toUpperCase(),
     reference: String(data.reference ?? reference),
     metadata: (data.metadata as PaystackOrderMetadata) ?? null,
@@ -357,6 +373,16 @@ async function handleFulfillmentFailure(
   autoRefund: boolean
 ): Promise<FulfillResult> {
   if (autoRefund) {
+    // A refund on a paid order is a money-moving event and was once silent
+    // enough that nobody noticed a good payment being reversed. Log it loudly
+    // on every caller path - success page, webhook, reconcile - so an alert
+    // can always find it.
+    console.error(
+      'PAID_ORDER_AUTO_REFUND reference=%s reason=%s amount=%d',
+      reference,
+      message,
+      tx.amountMinor
+    );
     const refund = await refundTransaction(reference, tx.amountMinor);
     if (refund.success) {
       return {
@@ -429,18 +455,44 @@ export async function fulfillFromReference(
     );
   }
 
-  // Defense-in-depth: the amount actually paid must match the authoritative amount
+  // Defense-in-depth: the amount charged must match the authoritative amount
   // we computed (and stored in metadata) at initiation time.
-  // Paystack stringifies metadata scalar values on the way back ("8100", not 8100),
-  // so this must compare numerically - a strict !== on the raw value refunded a
-  // paying customer over "expected 8100, paid 8100".
+  //
+  // When the merchant's Paystack account passes processing fees to the
+  // customer, `amount` = order total + fees - so it legitimately exceeds the
+  // total. A strict comparison against `amount` auto-refunded a paying
+  // customer over a GHS 16.51 processor fee (2026-11-12), losing the order
+  // entirely. Tampering means the charge itself was for a different amount,
+  // which shows up in BOTH requested_amount (what we told Paystack to
+  // collect) and the collected amount net of fees. Either figure matching
+  // expected proves the charge was correct.
+  //
+  // Paystack also stringifies metadata scalar values on the way back ("8100",
+  // not 8100), so this must compare numerically.
   const expectedAmountMinor = Number(meta.expected_amount_minor);
-  if (meta.expected_amount_minor && tx.amountMinor !== expectedAmountMinor) {
+  const amountNetOfFees = tx.amountMinor - tx.feesMinor;
+  const chargeTampered =
+    tx.requestedAmountMinor !== expectedAmountMinor &&
+    amountNetOfFees !== expectedAmountMinor;
+  if (meta.expected_amount_minor && chargeTampered) {
     return handleFulfillmentFailure(
       reference,
       tx,
-      `Paid amount (${tx.amountMinor}) does not match expected (${expectedAmountMinor})`,
+      `Charged amount (${tx.amountMinor}, requested ${tx.requestedAmountMinor}) ` +
+        `does not match expected (${expectedAmountMinor})`,
       autoRefund
+    );
+  }
+  // Fee pass-through is legitimate but worth surfacing: the customer paid more
+  // than the order total. PayGlobe records it as paid_amount and flags the
+  // difference as AMOUNT_MISMATCH for reconciliation, which is correct.
+  if (tx.amountMinor !== expectedAmountMinor) {
+    console.warn(
+      'PAYSTACK_FEE_ON_CUSTOMER reference=%s requested=%d collected=%d fees=%d',
+      reference,
+      tx.requestedAmountMinor,
+      tx.amountMinor,
+      tx.feesMinor
     );
   }
 

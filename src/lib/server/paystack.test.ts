@@ -211,6 +211,83 @@ test('fulfill: paid amount must equal the amount computed at initiation', async 
   );
 });
 
+test('fulfill: Paystack fee passed to the customer must NOT trigger a refund', async () => {
+  // Regression (2026-11-12 incident): the merchant's Paystack account charges
+  // the customer the processing fee, so `amount` (84651) exceeded the order
+  // total (83000 = requested_amount). Comparing `amount` to expected treated a
+  // good payment as tampering and auto-refunded it - the order was lost.
+  const { postSpy } = mockHttp(
+    async (url) => {
+      if (url.includes('/transaction/verify/'))
+        return verifyPayload({
+          amount: 10195,           // customer actually paid: 10000 + 195 fee
+          requested_amount: 10000, // what we told Paystack to charge
+          fees: 195,               // processor fee passed to the customer
+        });
+      throw new Error(`unexpected GET ${url}`);
+    },
+    async (url) => {
+      if (url.includes('/paystack-orders/'))
+        return { data: { order_number: 'AB-1003', order_id: '79' } };
+      throw new Error(`unexpected POST ${url}`);
+    }
+  );
+
+  const result = await fulfillFromReference('abess-ext-order-1', { autoRefund: true });
+  assert.equal(result.success, true);
+  assert.equal(result.status, 'succeeded');
+  assert.equal(result.order_number, 'AB-1003');
+  // No refund of any kind was attempted.
+  assert.ok(
+    postSpy.mock.calls.every(
+      (c) => !(c.arguments[0] as string).endsWith('/refund')
+    )
+  );
+});
+
+test('fulfill: fee pass-through is also accepted when requested_amount is absent', async () => {
+  // Some transaction types do not report requested_amount; then the proof is
+  // collected-minus-fees equals the expected total.
+  const { postSpy } = mockHttp(
+    async (url) => {
+      if (url.includes('/transaction/verify/'))
+        return verifyPayload({ amount: 10195, requested_amount: null, fees: 195 });
+      throw new Error(`unexpected GET ${url}`);
+    },
+    async (url) => {
+      if (url.includes('/paystack-orders/'))
+        return { data: { order_number: 'AB-1004', order_id: '80' } };
+      throw new Error(`unexpected POST ${url}`);
+    }
+  );
+
+  const result = await fulfillFromReference('abess-ext-order-1', { autoRefund: true });
+  assert.equal(result.success, true);
+  assert.equal(result.status, 'succeeded');
+  assert.ok(
+    postSpy.mock.calls.every(
+      (c) => !(c.arguments[0] as string).endsWith('/refund')
+    )
+  );
+});
+
+test('fulfill: a charge for the wrong amount still refunds even when fees are present', async () => {
+  // requested_amount=5000 means Paystack was told to collect half the order
+  // total; the fee field cannot excuse that.
+  mockHttp(
+    async (url) => {
+      if (url.includes('/transaction/verify/'))
+        return verifyPayload({ amount: 5000, requested_amount: 5000, fees: 0 });
+      return refundListEmpty(url);
+    },
+    refundCreated
+  );
+
+  const result = await fulfillFromReference('abess-ext-order-1', { autoRefund: true });
+  assert.equal(result.status, 'refunded');
+  assert.equal(result.refund_id, 'rf_1');
+});
+
 test('fulfill: Paystack returns metadata scalars as strings - equal amounts still record', async () => {
   // Regression: Paystack serializes metadata values ("8100" not 8100). A strict
   // !== comparison auto-refunded a paying customer whose amounts were identical.
