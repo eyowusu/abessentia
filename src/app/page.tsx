@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import ProductCard from '@/components/product-card';
 import { getCategories, getFeatured, getTrending, getBundles } from '@/lib/server/catalogue';
+import { selectHomeProductSections } from '@/lib/product-sections';
 import { whatsappUrl } from '@/lib/config';
 
 export const metadata: Metadata = {
@@ -91,7 +92,7 @@ export default async function Home() {
     ? categories
     : [{ id: 'all', name: 'ALL PRODUCTS' }, ...categories];
 
-  const featuredList = featured.length > 0 ? featured.slice(0, 4) : trending.slice(0, 4);
+  const { featuredList, trendingList } = selectHomeProductSections(featured, trending, 4);
 
   return (
     <div className="flex flex-col bg-background">
@@ -186,7 +187,7 @@ export default async function Home() {
         </div>
       </section>
 
-      {/* Featured Products */}
+      {/* Best-selling products */}
       {featuredList.length > 0 && (
         <section className="py-14 px-4 sm:px-6 lg:px-8 bg-background">
           <div className="max-w-7xl mx-auto">
@@ -194,9 +195,9 @@ export default async function Home() {
               <div>
                 <span className="inline-flex items-center gap-2 text-sm font-semibold text-primary uppercase tracking-widest mb-3">
                   <Sparkles className="w-4 h-4" />
-                  Featured
+                  Best Sellers
                 </span>
-                <h2 className="text-2xl md:text-3xl font-bold text-foreground">Featured Products</h2>
+                <h2 className="text-2xl md:text-3xl font-bold text-foreground">Top Performing Products</h2>
               </div>
               <Link href="/products" className="inline-flex items-center gap-1 text-primary font-semibold hover:gap-2 transition-all">
                 View All <ChevronRight className="w-5 h-5" />
@@ -212,7 +213,7 @@ export default async function Home() {
       )}
 
       {/* Trending Products */}
-      {trending.length > 0 && (
+      {trendingList.length > 0 && (
         <section className="py-14 px-4 sm:px-6 lg:px-8 bg-muted">
           <div className="max-w-7xl mx-auto">
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-14">
@@ -228,7 +229,7 @@ export default async function Home() {
               </Link>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-              {trending.slice(0, 4).map((product) => (
+              {trendingList.map((product) => (
                 <ProductCard key={product.id} product={product} />
               ))}
             </div>
