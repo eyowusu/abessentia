@@ -48,6 +48,9 @@ const contentSecurityPolicy = [
 const nextConfig: NextConfig = {
   // Produces a minimal server bundle for Docker / Cloud Run (see Dockerfile).
   output: "standalone",
+  experimental: {
+    agentUpgrade: "security",
+  },
   async headers() {
     return [
       {
