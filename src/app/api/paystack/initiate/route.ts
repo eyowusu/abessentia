@@ -10,7 +10,7 @@ import {
 } from '@/lib/server/payglobe';
 import { initializeTransaction, type PaystackOrderMetadata } from '@/lib/server/paystack';
 import { resolveCallbackUrl, withQueryParam } from '@/lib/server/site';
-import { getDeliveryInfo } from '@/lib/shipping';
+import { getDeliveryInfo, validateShipping, SHIPPING_LIMITS } from '@/lib/shipping';
 import { EMAIL_RE } from '@/lib/validation';
 import { couponDiscount, resolveAutoPromo, resolveCoupon } from '@/lib/server/coupons';
 import { OrderLimitError } from '@/lib/order-limits';
@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
       shipping_city,
       shipping_state,
       shipping_postal_code,
-      shipping_country = 'GH',
+      shipping_country,
       shipping_phone,
       callback_url,
       coupon,
@@ -81,31 +81,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const requiredShipping = {
-      shipping_address,
-      shipping_city,
-      shipping_state,
-      shipping_postal_code,
-      shipping_phone,
-    };
-    // Customers see form labels, not API field names - "shipping_postal_code" in an
-    // error message means nothing to someone filling in a GhanaPost GPS box.
-    const fieldLabels: Record<string, string> = {
-      shipping_address: 'street address',
-      shipping_city: 'city',
-      shipping_state: 'region',
-      shipping_postal_code: 'GhanaPost GPS address',
-      shipping_phone: 'phone number',
-    };
-    const missing = Object.entries(requiredShipping)
-      .filter(([, v]) => !String(v ?? '').trim())
-      .map(([k]) => fieldLabels[k] ?? k);
-    if (missing.length > 0) {
-      return NextResponse.json(
-        { error: `Please provide your ${missing.join(', ')}.` },
-        { status: 400 }
-      );
+    // Validated in full BEFORE stock is reserved or a payment is started: anything
+    // PayGlobe would reject at order recording has to be caught here, because by then
+    // the customer has already been charged. Errors use form labels, not API field
+    // names - "shipping_postal_code" means nothing to someone filling in a GhanaPost
+    // GPS box.
+    const shippingCheck = validateShipping({
+      country: shipping_country,
+      address: shipping_address,
+      city: shipping_city,
+      state: shipping_state,
+      postalCode: shipping_postal_code,
+      phone: shipping_phone,
+    });
+    if (!shippingCheck.ok) {
+      return NextResponse.json({ error: shippingCheck.error }, { status: 400 });
     }
+    const destination = shippingCheck.value;
 
     const normalizedItems: OrderItemInput[] = Array.isArray(items)
       ? items.map((i: { product_id: string | number; quantity: string | number }) => ({
@@ -151,10 +143,11 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // No delivery fee is charged online - the rider collects their own fee from the
-    // customer in person. The zone still travels with the order so the merchant knows
-    // the destination band, and the customer is charged the subtotal alone.
-    const shipping = getDeliveryInfo(String(shipping_state));
+    // No delivery fee is charged online - within Ghana the rider collects their own
+    // fee from the customer in person, and international shipping is quoted by the
+    // merchant after the order. The zone still travels with the order so the merchant
+    // knows the destination band, and the customer is charged the subtotal alone.
+    const shipping = getDeliveryInfo(destination.state, destination.country);
     const orderTotal = Number((priced.subtotal - discount).toFixed(2));
     const amountMinor = Math.round(orderTotal * 100);
 
@@ -195,13 +188,13 @@ export async function POST(request: NextRequest) {
       shipping_cost: 0,
       customer_name: capped(customer_name, 200),
       customer_email: String(email).trim(),
-      customer_phone: capped(customer_phone, 40),
-      shipping_address: capped(shipping_address, 500)!,
-      shipping_city: capped(shipping_city, 200)!,
-      shipping_state: capped(shipping_state, 100)!,
-      shipping_postal_code: capped(shipping_postal_code, 40)!,
-      shipping_country: String(shipping_country).toUpperCase(),
-      shipping_phone: capped(shipping_phone, 40)!,
+      customer_phone: capped(customer_phone, SHIPPING_LIMITS.phone),
+      shipping_address: destination.address,
+      shipping_city: destination.city,
+      shipping_state: destination.state,
+      shipping_postal_code: destination.postalCode,
+      shipping_country: destination.country,
+      shipping_phone: destination.phone,
       items: priced.items.map((i) => ({ product_id: i.product_id, quantity: i.quantity })),
     };
 

@@ -345,7 +345,8 @@ export default function CartPage() {
                     </div>
                     <p className="text-xs text-gray-500 mt-2">
                       Delivery is arranged after checkout — you pay the delivery fee
-                      directly to the rider when your order arrives.
+                      directly to the rider when your order arrives. For orders outside
+                      Ghana, we contact you with the shipping cost before dispatch.
                     </p>
                   </div>
                 </div>

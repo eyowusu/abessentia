@@ -10,7 +10,8 @@ import { useCartStore } from '@/lib/store';
 import { useMounted } from '@/lib/use-mounted';
 import { paymentApi } from '@/lib/api-client';
 import { apiError } from '@/lib/errors';
-import { GHANA_REGIONS, getDeliveryInfo } from '@/lib/shipping';
+import { GHANA_REGIONS, getDeliveryInfo, validateShipping } from '@/lib/shipping';
+import { COUNTRIES, HOME_COUNTRY, countryName } from '@/lib/countries';
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -24,12 +25,15 @@ export default function CheckoutPage() {
     email: '',
     phone: '',
     fullName: '',
+    country: HOME_COUNTRY,
     address: '',
     city: '',
     state: '',
     // GhanaPost GPS digital address (e.g. GA-183-4290). This is what couriers in Ghana
     // actually navigate by; a postal code is meaningless here.
     gpsAddress: '',
+    // Postal / ZIP code, for destinations outside Ghana only.
+    postalCode: '',
     landmark: '',
   });
 
@@ -37,12 +41,17 @@ export default function CheckoutPage() {
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>
   ) => {
     const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
+    // A region picked for one country means nothing in another, so switching country
+    // clears it rather than carrying a Ghana region onto a foreign address.
+    setFormData(prev => ({ ...prev, [name]: value, ...(name === 'country' ? { state: '' } : {}) }));
   };
 
-  // No delivery fee is charged online: the rider collects their own fee from the
-  // customer in person on delivery. The zone lookup only drives the estimate shown
-  // here; the order total charged through Paystack is the subtotal alone.
+  const isDomestic = formData.country === HOME_COUNTRY;
+
+  // No delivery fee is charged online: within Ghana the rider collects their own fee
+  // from the customer in person on delivery, and international shipping is quoted
+  // after the order. The zone lookup only drives the estimate shown here; the order
+  // total charged through Paystack is the subtotal alone.
   // Site-wide promo status - public info, preview only.
   useEffect(() => {
     axios
@@ -52,7 +61,7 @@ export default function CheckoutPage() {
   }, []);
 
   const subtotal = getTotalPrice();
-  const shipping = getDeliveryInfo(formData.state);
+  const shipping = getDeliveryInfo(formData.state, formData.country);
   // Preview only - the server re-resolves the code and recomputes this figure
   // against live PayGlobe prices at initiation. A coupon takes precedence over
   // the auto promo; they never stack.
@@ -67,16 +76,41 @@ export default function CheckoutPage() {
     setLoading(true);
     setError(null);
 
-    // gpsAddress is required too: the server maps it to shipping_postal_code, which
-    // is mandatory on the order. Leaving it optional here sent customers into a 400
-    // naming a field they were told they could skip.
-    const requiredFields = ['email', 'phone', 'fullName', 'address', 'city', 'state', 'gpsAddress'] as const;
-    const missing = requiredFields.filter(key => !formData[key].trim());
-    if (missing.length > 0) {
+    if (!formData.email.trim() || !formData.fullName.trim()) {
       setError('Please fill in all customer and delivery details.');
       setLoading(false);
       return;
     }
+
+    // The GPS code, landmark and (abroad) the country name travel with the street
+    // address because that is what the person handling the parcel needs to read in
+    // one place.
+    const gps = formData.gpsAddress.trim();
+    const shippingCheck = validateShipping({
+      country: formData.country,
+      address: [
+        formData.address.trim(),
+        isDomestic && gps ? `GPS: ${gps}` : '',
+        formData.landmark.trim() ? `Landmark: ${formData.landmark.trim()}` : '',
+        isDomestic ? '' : `Country: ${countryName(formData.country)}`,
+      ]
+        .filter(Boolean)
+        .join(' | '),
+      city: formData.city,
+      state: formData.state,
+      // Ghana's "postal code" is the GhanaPost GPS code; elsewhere it is the real
+      // postal / ZIP code, which is optional because many countries have none.
+      postalCode: isDomestic ? gps : formData.postalCode,
+      phone: formData.phone,
+    });
+    // Same rules the server enforces, checked here first so the customer gets the
+    // message without a round trip.
+    if (!shippingCheck.ok || !formData.address.trim()) {
+      setError(shippingCheck.ok ? 'Please provide your street address.' : shippingCheck.error);
+      setLoading(false);
+      return;
+    }
+    const destination = shippingCheck.value;
 
     try {
       const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -86,20 +120,12 @@ export default function CheckoutPage() {
         callback_url: `${origin}/checkout/success`,
         customer_name: formData.fullName,
         customer_phone: formData.phone,
-        // The GPS code and landmark travel with the street address because that is
-        // what the person delivering the parcel needs to read in one place.
-        shipping_address: [
-          formData.address,
-          formData.gpsAddress.trim() ? `GPS: ${formData.gpsAddress.trim()}` : '',
-          formData.landmark.trim() ? `Landmark: ${formData.landmark.trim()}` : '',
-        ]
-          .filter(Boolean)
-          .join(' | '),
-        shipping_city: formData.city,
-        shipping_state: formData.state,
-        shipping_postal_code: formData.gpsAddress.trim(),
-        shipping_country: 'GH',
-        shipping_phone: formData.phone,
+        shipping_address: destination.address,
+        shipping_city: destination.city,
+        shipping_state: destination.state,
+        shipping_postal_code: destination.postalCode,
+        shipping_country: destination.country,
+        shipping_phone: destination.phone,
         // Sent as a hint only; initiate re-validates the code and rejects the
         // checkout if it is unknown or expired rather than charging full price.
         coupon: coupon?.code,
@@ -234,6 +260,22 @@ export default function CheckoutPage() {
                     />
                   </div>
                   <div className="md:col-span-2">
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Country</label>
+                    <select
+                      name="country"
+                      value={formData.country}
+                      onChange={handleInputChange}
+                      autoComplete="country"
+                      className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition-all bg-white"
+                    >
+                      {COUNTRIES.map((country) => (
+                        <option key={country.code} value={country.code}>
+                          {country.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="md:col-span-2">
                     <label className="block text-sm font-medium text-gray-700 mb-1">Address</label>
                     <input
                       type="text"
@@ -255,39 +297,75 @@ export default function CheckoutPage() {
                       placeholder="Enter your city"
                     />
                   </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Region</label>
-                    <select
-                      name="state"
-                      value={formData.state}
-                      onChange={handleInputChange}
-                      className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition-all bg-white"
-                    >
-                      <option value="">Select your region</option>
-                      {GHANA_REGIONS.map((region) => (
-                        <option key={region.name} value={region.name}>
-                          {region.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      GhanaPost GPS Address
-                    </label>
-                    <input
-                      type="text"
-                      name="gpsAddress"
-                      value={formData.gpsAddress}
-                      onChange={handleInputChange}
-                      className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition-all"
-                      placeholder="e.g. GA-183-4290"
-                      required
-                    />
-                    <p className="text-xs text-gray-500 mt-1">
-                      Required — our couriers navigate by this code. Check the GhanaPostGPS app if you are unsure of yours.
-                    </p>
-                  </div>
+                  {isDomestic ? (
+                    <>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Region</label>
+                        <select
+                          name="state"
+                          value={formData.state}
+                          onChange={handleInputChange}
+                          className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition-all bg-white"
+                        >
+                          <option value="">Select your region</option>
+                          {GHANA_REGIONS.map((region) => (
+                            <option key={region.name} value={region.name}>
+                              {region.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          GhanaPost GPS Address
+                        </label>
+                        <input
+                          type="text"
+                          name="gpsAddress"
+                          value={formData.gpsAddress}
+                          onChange={handleInputChange}
+                          className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition-all"
+                          placeholder="e.g. GA-183-4290"
+                          required
+                        />
+                        <p className="text-xs text-gray-500 mt-1">
+                          Required — our couriers navigate by this code. Check the GhanaPostGPS app if you are unsure of yours.
+                        </p>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          State / Province / Region
+                        </label>
+                        <input
+                          type="text"
+                          name="state"
+                          value={formData.state}
+                          onChange={handleInputChange}
+                          maxLength={100}
+                          className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition-all"
+                          placeholder="Enter your state, province or region"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          Postal / ZIP Code{' '}
+                          <span className="text-gray-400 font-normal">(optional)</span>
+                        </label>
+                        <input
+                          type="text"
+                          name="postalCode"
+                          value={formData.postalCode}
+                          onChange={handleInputChange}
+                          maxLength={20}
+                          className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition-all"
+                          placeholder="Enter your postal code, if you have one"
+                        />
+                      </div>
+                    </>
+                  )}
                   <div className="md:col-span-2">
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                       Nearest Landmark{' '}
@@ -379,7 +457,11 @@ export default function CheckoutPage() {
                         </span>
                       )}
                     </span>
-                    {!formData.state ? (
+                    {!isDomestic ? (
+                      <span className="text-secondary font-medium text-right">
+                        Quoted after order
+                      </span>
+                    ) : !formData.state ? (
                       <span className="text-gray-400 text-sm">Select a region</span>
                     ) : (
                       <span className="text-secondary font-medium text-right">
@@ -396,8 +478,9 @@ export default function CheckoutPage() {
                       door, but the amount is the rider's own - merchant policy is not
                       to publish a figure, so none is shown. */}
                   <p className="text-xs text-gray-500 bg-secondary/5 rounded-xl p-3">
-                    No delivery charge is added to this payment. You pay the delivery fee
-                    directly to the rider when your order arrives.
+                    {isDomestic
+                      ? 'No delivery charge is added to this payment. You pay the delivery fee directly to the rider when your order arrives.'
+                      : 'International shipping is not included in this payment. We will contact you with the shipping cost before your order is dispatched.'}
                   </p>
 
                   <div className="border-t border-border pt-4">
