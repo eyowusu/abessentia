@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { getDeliveryInfo, validateShipping, type ShippingInput } from './shipping';
-import { COUNTRIES, countryName, isSupportedCountry } from './countries';
+import { COUNTRIES, countryName, flagUrl, isSupportedCountry } from './countries';
 
 const ghana: ShippingInput = {
   country: 'GH',
@@ -28,7 +30,14 @@ test('every country code resolves to a real display name', () => {
     assert.notEqual(name, code);
   }
   assert.equal(countryName('GH'), 'Ghana');
+  assert.equal(flagUrl('GH'), '/flags/gh.svg');
   assert.equal(isSupportedCountry('ZZ'), false);
+});
+
+test('every country has a flag image on disk', () => {
+  for (const { code } of COUNTRIES) {
+    assert.ok(existsSync(join(process.cwd(), 'public', flagUrl(code))), `no flag for ${code}`);
+  }
 });
 
 test('a Ghana address passes and its region is canonicalised', () => {

@@ -17,6 +17,11 @@ const COUNTRY_CODES =
 
 const displayNames = new Intl.DisplayNames(['en'], { type: 'region' });
 
+/** Flag image for a country code, served from public/flags (SVGs from flag-icons, MIT). */
+export function flagUrl(code: string): string {
+  return `/flags/${code.toLowerCase()}.svg`;
+}
+
 /** Every supported country, sorted by display name. */
 export const COUNTRIES: Array<{ code: string; name: string }> = COUNTRY_CODES.split(' ')
   .map((code) => ({ code, name: displayNames.of(code) ?? code }))

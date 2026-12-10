@@ -11,7 +11,8 @@ import { useMounted } from '@/lib/use-mounted';
 import { paymentApi } from '@/lib/api-client';
 import { apiError } from '@/lib/errors';
 import { GHANA_REGIONS, getDeliveryInfo, validateShipping } from '@/lib/shipping';
-import { COUNTRIES, HOME_COUNTRY, countryName } from '@/lib/countries';
+import { HOME_COUNTRY, countryName } from '@/lib/countries';
+import { CountrySelect } from '@/components/ui/country-select';
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -41,9 +42,7 @@ export default function CheckoutPage() {
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>
   ) => {
     const { name, value } = e.target;
-    // A region picked for one country means nothing in another, so switching country
-    // clears it rather than carrying a Ghana region onto a foreign address.
-    setFormData(prev => ({ ...prev, [name]: value, ...(name === 'country' ? { state: '' } : {}) }));
+    setFormData(prev => ({ ...prev, [name]: value }));
   };
 
   const isDomestic = formData.country === HOME_COUNTRY;
@@ -261,19 +260,13 @@ export default function CheckoutPage() {
                   </div>
                   <div className="md:col-span-2">
                     <label className="block text-sm font-medium text-gray-700 mb-1">Country</label>
-                    <select
-                      name="country"
+                    {/* A region picked for one country means nothing in another, so switching
+                        country clears it rather than carrying a Ghana region abroad. */}
+                    <CountrySelect
                       value={formData.country}
-                      onChange={handleInputChange}
-                      autoComplete="country"
+                      onChange={(country) => setFormData(prev => ({ ...prev, country, state: '' }))}
                       className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-primary focus:ring-2 focus:ring-primary/20 outline-none transition-all bg-white"
-                    >
-                      {COUNTRIES.map((country) => (
-                        <option key={country.code} value={country.code}>
-                          {country.name}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </div>
                   <div className="md:col-span-2">
                     <label className="block text-sm font-medium text-gray-700 mb-1">Address</label>
