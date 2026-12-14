@@ -84,3 +84,63 @@
     text-wrap: balance;
   }
 }
+
+/* Site-wide promo ads (components/promo). */
+@keyframes promo-ribbon-scroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+@keyframes promo-toast-in {
+  from { opacity: 0; transform: translateY(1.5rem) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes promo-badge-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(200 138 44 / 0.45); }
+  50% { box-shadow: 0 0 0 0.6rem rgb(200 138 44 / 0); }
+}
+
+@keyframes promo-shine {
+  0%, 60% { transform: translateX(-150%) skewX(-20deg); }
+  100% { transform: translateX(450%) skewX(-20deg); }
+}
+
+.promo-ribbon-track {
+  animation: promo-ribbon-scroll 45s linear infinite;
+}
+
+.promo-ribbon:hover .promo-ribbon-track,
+.promo-ribbon:focus-visible .promo-ribbon-track {
+  animation-play-state: paused;
+}
+
+.promo-toast {
+  animation: promo-toast-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.promo-badge-pulse {
+  animation: promo-badge-pulse 2.4s ease-out infinite;
+}
+
+.promo-shine::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 30%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.45), transparent);
+  animation: promo-shine 4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .promo-ribbon-track,
+  .promo-toast,
+  .promo-badge-pulse,
+  .promo-shine::after {
+    animation: none;
+  }
+
+  .promo-shine::after {
+    display: none;
+  }
+}

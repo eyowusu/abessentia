@@ -1,9 +1,9 @@
 /**
  * Delivery destinations, delivery windows, and shipping-address validation.
  *
- * No delivery fee is charged online. Within Ghana the rider collects their own fee
- * from the customer in person on delivery; for international orders the merchant
- * quotes the shipping cost after the order is placed. Regions still map to zones
+ * No delivery fee is charged online. The merchant communicates the delivery fee
+ * (or, for international orders, the shipping cost) to the customer after the
+ * order is placed. Regions still map to zones
  * because the zone drives the estimate shown at checkout and the shipping_method
  * recorded on the PayGlobe order for fulfillment.
  */

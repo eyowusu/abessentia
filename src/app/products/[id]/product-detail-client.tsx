@@ -11,9 +11,11 @@ import { useMounted } from '@/lib/use-mounted';
 import { MAX_QUANTITY_PER_LINE } from '@/lib/order-limits';
 import { whatsappUrl } from '@/lib/config';
 import type { CatalogueProduct } from '@/lib/catalogue';
+import { displayPricing } from '@/lib/promo';
+import { usePromo } from '@/components/promo/promo-provider';
 
-const WHATSAPP_URL = (product: CatalogueProduct) =>
-  whatsappUrl(`Hello AB Essentia! I'd like to ask about ${product.name} (GH₵${product.price.toFixed(2)}).`);
+const WHATSAPP_URL = (product: CatalogueProduct, price: number) =>
+  whatsappUrl(`Hello AB Essentia! I'd like to ask about ${product.name} (GH₵${price.toFixed(2)}).`);
 
 export default function ProductDetailClient({ product }: { product: CatalogueProduct }) {
   const [quantity, setQuantity] = useState(1);
@@ -24,14 +26,13 @@ export default function ProductDetailClient({ product }: { product: CataloguePro
 
   const outOfStock = product.stockStatus === 'out_of_stock' || product.stock <= 0;
 
-  // Per-product sale: compareAtPrice is the original; price is what is charged.
-  const onSale = !!product.compareAtPrice && product.compareAtPrice > product.price;
-  const salePercent = onSale
-    ? Math.round(
-        product.discountPercentage ??
-          ((product.compareAtPrice! - product.price) / product.compareAtPrice!) * 100
-      )
-    : 0;
+  // Was/now prices from the site-wide promo and/or a per-product PayGlobe sale.
+  // Display only: the cart keeps PayGlobe's price (product.price) and checkout
+  // takes the promo off authoritatively.
+  const promo = usePromo();
+  const pricing = displayPricing(product, promo);
+  const onSale = pricing.original !== undefined;
+  const salePercent = pricing.percentOff;
 
   // The stepper must not let a shopper build a basket the server will reject. The ceiling
   // is whichever binds first: what can be bought at all, or the per-item purchase limit
@@ -91,14 +92,14 @@ export default function ProductDetailClient({ product }: { product: CataloguePro
           <h1 className="text-2xl md:text-3xl font-bold text-foreground leading-tight mb-4">
             {product.name}
           </h1>
-          <div className="flex items-baseline gap-3 mb-2">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-2 mb-2">
             <p className="text-2xl md:text-3xl font-bold text-primary">
-              GH₵{product.price.toFixed(2)}
+              GH₵{pricing.price.toFixed(2)}
             </p>
             {onSale && (
               <>
-                <span className="text-xl text-gray-400 line-through">
-                  GH₵{product.compareAtPrice!.toFixed(2)}
+                <span className="text-xl text-gray-400">
+                  Was <span className="line-through">GH₵{pricing.original!.toFixed(2)}</span>
                 </span>
                 <span className="bg-red-100 text-red-600 text-sm font-bold px-2.5 py-1 rounded-full">
                   Save {salePercent}%
@@ -106,6 +107,11 @@ export default function ProductDetailClient({ product }: { product: CataloguePro
               </>
             )}
           </div>
+          {promo && onSale && (
+            <p className="text-sm font-medium text-secondary">
+              {promo.label} price &mdash; applied automatically at checkout.
+            </p>
+          )}
         </div>
 
         {product.description && (
@@ -173,7 +179,7 @@ export default function ProductDetailClient({ product }: { product: CataloguePro
             <ShoppingCart className="w-5 h-5 mr-2" />
             {outOfStock ? 'Out of Stock' : 'Add to Cart'}
           </Button>
-          <a href={WHATSAPP_URL(product)} target="_blank" rel="noopener noreferrer" className="flex-1">
+          <a href={WHATSAPP_URL(product, pricing.price)} target="_blank" rel="noopener noreferrer" className="flex-1">
             <Button variant="outline" size="lg" className="w-full">
               <MessageCircle className="w-5 h-5 mr-2" />
               Ask on WhatsApp

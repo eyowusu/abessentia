@@ -35,6 +35,12 @@ export interface PaystackOrderMetadata {
   /** Label of the site-wide auto-promo applied when no coupon was used. */
   promo_label?: string;
   discount_minor?: number;
+  /** Whole-number percent taken off every unit. Passed on to PayGlobe so the
+   * order is recorded - and confirmed to the customer by email/SMS - at the
+   * prices actually charged rather than at full catalogue price. */
+  discount_percent?: number;
+  /** Customer-facing name of that discount, e.g. "Christmas Sale". */
+  discount_label?: string;
   customer_name?: string;
   customer_email?: string;
   customer_phone?: string;
@@ -515,6 +521,9 @@ export async function fulfillFromReference(
       // Same stringification trap as expected_amount_minor: a "0" string is truthy
       // and would ship shipping_cost:"0" to PayGlobe instead of omitting it.
       shipping_cost: Number(meta.shipping_cost) || 0,
+      // Paystack returns metadata scalars as strings ("10"), hence Number().
+      discount_percent: Number(meta.discount_percent) || undefined,
+      discount_label: meta.discount_label || undefined,
       items: meta.items,
     });
 

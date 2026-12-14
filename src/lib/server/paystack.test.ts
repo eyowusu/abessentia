@@ -391,3 +391,122 @@ test('fulfill: an existing refund is reused instead of issuing a duplicate', asy
   assert.equal(result.status, 'refunded');
   assert.equal(result.refund_id, 'rf_existing');
 });
+
+// ---------------------------------------------------------------------------
+// Discounted orders (site-wide promo / coupon)
+// ---------------------------------------------------------------------------
+
+// 2 x GH₵35.00 at 10% off: the customer is charged 2 x GH₵31.50 = GH₵63.00.
+// Scalars are strings because that is how Paystack returns metadata.
+const PROMO_METADATA = {
+  ...OUR_METADATA,
+  expected_amount_minor: '6300',
+  discount_minor: '700',
+  discount_percent: '10',
+  discount_label: 'Christmas Sale',
+  promo_label: 'Christmas Sale',
+  items: [{ product_id: '24', quantity: '2' }],
+};
+
+function recordedOrderBody(postSpy: ReturnType<typeof mockHttp>['postSpy']) {
+  const call = postSpy.mock.calls.find((c) =>
+    (c.arguments[0] as string).includes('/paystack-orders/')
+  );
+  return call?.arguments[1] as Record<string, unknown> | undefined;
+}
+
+test('promo order: PayGlobe is told the discount, so it records what was actually paid', async () => {
+  const { postSpy } = mockHttp(
+    async (url) => {
+      if (url.includes('/transaction/verify/'))
+        return verifyPayload({ amount: 6300, requested_amount: 6300, fees: 0, metadata: PROMO_METADATA });
+      throw new Error(`unexpected GET ${url}`);
+    },
+    async (url) => {
+      if (url.includes('/paystack-orders/'))
+        return { data: { order_number: 'EXT-PAY-PROMO1', order_id: '90' } };
+      throw new Error(`unexpected POST ${url}`);
+    }
+  );
+
+  const result = await fulfillFromReference('abess-ext-order-1', { autoRefund: true });
+  assert.equal(result.success, true);
+  assert.equal(result.order_number, 'EXT-PAY-PROMO1');
+
+  const body = recordedOrderBody(postSpy);
+  assert.equal(body?.paid_amount, 6300);
+  assert.equal(body?.discount_percent, 10);
+  assert.equal(body?.discount_label, 'Christmas Sale');
+  // Nothing was refunded.
+  assert.ok(postSpy.mock.calls.every((c) => !(c.arguments[0] as string).endsWith('/refund')));
+});
+
+test('promo order: Paystack fee passed to the customer still records and never refunds', async () => {
+  const { postSpy } = mockHttp(
+    async (url) => {
+      if (url.includes('/transaction/verify/'))
+        return verifyPayload({ amount: 6423, requested_amount: 6300, fees: 123, metadata: PROMO_METADATA });
+      throw new Error(`unexpected GET ${url}`);
+    },
+    async (url) => {
+      if (url.includes('/paystack-orders/'))
+        return { data: { order_number: 'EXT-PAY-PROMO2', order_id: '91' } };
+      throw new Error(`unexpected POST ${url}`);
+    }
+  );
+
+  const result = await fulfillFromReference('abess-ext-order-1', { autoRefund: true });
+  assert.equal(result.success, true);
+  assert.equal(recordedOrderBody(postSpy)?.discount_percent, 10);
+  assert.ok(postSpy.mock.calls.every((c) => !(c.arguments[0] as string).endsWith('/refund')));
+});
+
+test('promo order: a refund returns exactly what the customer paid, not the full price', async () => {
+  const { postSpy } = mockHttp(
+    async (url) => {
+      if (url.includes('/transaction/verify/'))
+        return verifyPayload({ amount: 6300, requested_amount: 6300, fees: 0, metadata: PROMO_METADATA });
+      return refundListEmpty(url);
+    },
+    async (url) => {
+      if (url.includes('/paystack-orders/'))
+        throw axiosError(400, { errors: ['Insufficient stock for MORINGA BLACK SOAP BAR'] });
+      return refundCreated(url);
+    }
+  );
+
+  const result = await fulfillFromReference('abess-ext-order-1', { autoRefund: true });
+  assert.equal(result.status, 'refunded');
+
+  const refundCall = postSpy.mock.calls.find((c) => (c.arguments[0] as string).endsWith('/refund'));
+  assert.deepEqual(refundCall?.arguments[1], { transaction: 'abess-ext-order-1', amount: 6300 });
+  assert.match(result.error ?? '', /63\.00 GHS/);
+});
+
+test('an order without a usable discount percent sends no discount fields at all', async () => {
+  // PayGlobe rejects anything but a whole number from 1 to 100, and a rejection
+  // after payment ends in a refund - so anything else must simply be left out.
+  for (const percent of [undefined, '0', '12.5', '150', 'abc']) {
+    const { postSpy } = mockHttp(
+      async (url) => {
+        if (url.includes('/transaction/verify/'))
+          return verifyPayload({
+            metadata: { ...OUR_METADATA, discount_percent: percent, discount_label: 'Coupon X' },
+          });
+        throw new Error(`unexpected GET ${url}`);
+      },
+      async (url) => {
+        if (url.includes('/paystack-orders/'))
+          return { data: { order_number: 'AB-1003', order_id: '79' } };
+        throw new Error(`unexpected POST ${url}`);
+      }
+    );
+
+    const result = await fulfillFromReference('abess-ext-order-1', { autoRefund: true });
+    assert.equal(result.success, true, `percent ${percent}`);
+    const body = recordedOrderBody(postSpy);
+    assert.equal('discount_percent' in (body ?? {}), false, `percent ${percent}`);
+    assert.equal('discount_label' in (body ?? {}), false, `percent ${percent}`);
+    mock.restoreAll();
+  }
+});

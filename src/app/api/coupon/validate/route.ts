@@ -25,6 +25,14 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => null);
   const code = typeof body?.code === 'string' ? body.code : '';
 
+  // Codes are not accepted while the site-wide promo runs - its discount is
+  // already in every price, and the two never stack. /api/paystack/initiate
+  // enforces the same rule on the charge itself.
+  const promo = resolveAutoPromo();
+  if (promo) {
+    return NextResponse.json({ valid: false, reason: 'promo_active', promo_label: promo.label });
+  }
+
   const coupon = resolveCoupon(code);
   if (!coupon) {
     return NextResponse.json({ valid: false });
@@ -41,8 +49,9 @@ export async function POST(request: NextRequest) {
 /**
  * Report whether a site-wide auto-promo is active.
  *
- * The cart and checkout call this on load so the discount line can be shown
- * before payment. It is public information by definition - the promo is meant
+ * Every page calls this on load (via PromoProvider) so sale prices, the promo
+ * ads and the cart/checkout discount line can be shown before payment. It is
+ * public information by definition - the promo is meant
  * to be advertised - and the charged amount is still recomputed in
  * /api/paystack/initiate, so a stale response changes nothing a customer pays.
  */

@@ -10,6 +10,8 @@ import { Card, CardContent } from '@/components/ui/card';
 import { useCartStore, type CartAdjustment } from '@/lib/store';
 import { useMounted } from '@/lib/use-mounted';
 import { MAX_QUANTITY_PER_LINE } from '@/lib/order-limits';
+import { promoOrderDiscount, promoUnitPrice } from '@/lib/promo';
+import { usePromo } from '@/components/promo/promo-provider';
 
 export default function CartPage() {
   const router = useRouter();
@@ -22,7 +24,7 @@ export default function CartPage() {
   const [couponInput, setCouponInput] = useState('');
   const [couponBusy, setCouponBusy] = useState(false);
   const [couponError, setCouponError] = useState<string | null>(null);
-  const [autoPromo, setAutoPromo] = useState<{ percent: number; label: string } | null>(null);
+  const autoPromo = usePromo();
   const mounted = useMounted();
   const hasRefreshed = useRef(false);
 
@@ -61,24 +63,18 @@ export default function CartPage() {
 
   const handleCheckout = () => router.push('/checkout');
 
-  // Site-wide promo status - public info, preview only. The server recomputes
-  // the actual discount at initiation.
-  useEffect(() => {
-    axios
-      .get('/api/coupon/validate')
-      .then((res) => res.data?.active && setAutoPromo(res.data))
-      .catch(() => {});
-  }, []);
-
   const subtotal = getTotalPrice();
   // Preview only - the server re-resolves the code and recomputes this figure at
   // checkout, so a stale or edited coupon cannot change what is actually charged.
-  // A coupon code takes precedence over the auto promo; they never stack.
-  const discount = coupon
-    ? Number(((subtotal * coupon.percent) / 100).toFixed(2))
-    : autoPromo
-      ? Number(((subtotal * autoPromo.percent) / 100).toFixed(2))
+  // While the site-wide promo runs, coupon codes are not accepted (the server
+  // rejects them too); the promo comes off per unit, matching the sale prices.
+  const discount = autoPromo
+    ? promoOrderDiscount(items, autoPromo.percent)
+    : coupon
+      ? promoOrderDiscount(items, coupon.percent)
       : 0;
+  const unitPrice = (price: number) =>
+    autoPromo ? promoUnitPrice(price, autoPromo.percent) : price;
   const orderTotal = Number((subtotal - discount).toFixed(2));
 
   const applyCode = async () => {
@@ -206,7 +202,14 @@ export default function CartPage() {
 
                     <div className="flex-1 min-w-0">
                       <h3 className="font-bold text-xl mb-2 text-foreground line-clamp-1">{item.name}</h3>
-                      <p className="text-primary font-bold text-2xl mb-4">GH₵{item.price.toFixed(2)}</p>
+                      <p className="text-primary font-bold text-2xl mb-4">
+                        GH₵{unitPrice(item.price).toFixed(2)}
+                        {autoPromo && (
+                          <span className="ml-2 text-sm font-normal text-gray-400">
+                            Was <span className="line-through">GH₵{item.price.toFixed(2)}</span>
+                          </span>
+                        )}
+                      </p>
 
                       <div className="flex items-center gap-4">
                         <div className="flex items-center bg-muted rounded-full overflow-hidden border border-border">
@@ -245,7 +248,12 @@ export default function CartPage() {
 
                     <div className="text-right flex flex-col justify-center hidden sm:flex">
                       <p className="text-sm text-gray-500 mb-1">Subtotal</p>
-                      <p className="text-2xl font-bold text-foreground">GH₵{(item.price * item.quantity).toFixed(2)}</p>
+                      <p className="text-2xl font-bold text-foreground">GH₵{(unitPrice(item.price) * item.quantity).toFixed(2)}</p>
+                      {autoPromo && (
+                        <p className="text-sm text-gray-400">
+                          Was <span className="line-through">GH₵{(item.price * item.quantity).toFixed(2)}</span>
+                        </p>
+                      )}
                     </div>
                   </div>
                 </CardContent>
@@ -273,21 +281,25 @@ export default function CartPage() {
 
                 <div className="space-y-4 mb-6">
                   <div className="flex justify-between text-gray-600">
-                    <span>Subtotal ({getTotalItems()} {getTotalItems() === 1 ? 'item' : 'items'})</span>
+                    <span>
+                      {autoPromo ? 'Original price' : 'Subtotal'} ({getTotalItems()} {getTotalItems() === 1 ? 'item' : 'items'})
+                    </span>
                     <span className="font-semibold text-foreground">GH₵{subtotal.toFixed(2)}</span>
                   </div>
 
                   {/* Auto promo + coupon box - the discount shown is a preview;
                       the server re-resolves and recomputes it at checkout. */}
-                  {!coupon && autoPromo && discount > 0 && (
+                  {autoPromo ? (
                     <div className="bg-green-50 border border-green-200 rounded-xl px-4 py-3">
                       <p className="text-sm font-semibold text-green-800">
                         {autoPromo.label} &mdash; {autoPromo.percent}% off applied
                       </p>
                       <p className="text-xs text-green-700">-GH₵{discount.toFixed(2)}</p>
+                      <p className="text-xs text-green-700 mt-1">
+                        Coupon codes cannot be combined with this offer.
+                      </p>
                     </div>
-                  )}
-                  {coupon ? (
+                  ) : coupon ? (
                     <div className="flex items-center justify-between bg-green-50 border border-green-200 rounded-xl px-4 py-3">
                       <div>
                         <p className="text-sm font-semibold text-green-800">
@@ -330,7 +342,7 @@ export default function CartPage() {
 
                   <div className="flex justify-between text-gray-600">
                     <span>Delivery</span>
-                    <span className="text-secondary font-medium">Paid to rider on delivery</span>
+                    <span className="text-secondary font-medium text-right">Communicated after your order</span>
                   </div>
                   <div className="flex justify-between text-gray-600">
                     <span>Tax</span>
@@ -338,15 +350,14 @@ export default function CartPage() {
                   </div>
                   <div className="border-t border-border pt-4">
                     {/* This is also the total charged online: no delivery fee is added
-                        at checkout because the rider collects their fee in person. */}
+                        at checkout because it is communicated after the order. */}
                     <div className="flex justify-between text-2xl font-bold text-foreground">
                       <span>Total</span>
                       <span className="text-primary">GH₵{orderTotal.toFixed(2)}</span>
                     </div>
                     <p className="text-xs text-gray-500 mt-2">
-                      Delivery is arranged after checkout — you pay the delivery fee
-                      directly to the rider when your order arrives. For orders outside
-                      Ghana, we contact you with the shipping cost before dispatch.
+                      Delivery is not included in this total. We will communicate
+                      the delivery fee to you after your order is placed.
                     </p>
                   </div>
                 </div>

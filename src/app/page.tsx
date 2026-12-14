@@ -8,6 +8,7 @@ import ProductCard from '@/components/product-card';
 import { getCategories, getFeatured, getTrending, getBundles } from '@/lib/server/catalogue';
 import { selectHomeProductSections } from '@/lib/product-sections';
 import { whatsappUrl } from '@/lib/config';
+import { HeroPromo } from '@/components/promo/hero-promo';
 
 export const metadata: Metadata = {
   title: 'AB Essentia — Natural Beauty, Handcrafted in Ghana',
@@ -69,7 +70,7 @@ const valueProps = [
   { icon: Leaf, title: '100% Natural', desc: 'Pure organic ingredients' },
   { icon: Globe, title: 'Made in Ghana', desc: 'Handcrafted locally' },
   { icon: Shield, title: 'Quality Assured', desc: 'Premium quality tested' },
-  { icon: Truck, title: 'Nationwide Delivery', desc: 'Rider delivers, pay on delivery' },
+  { icon: Truck, title: 'Nationwide Delivery', desc: 'Delivery fee communicated after your order' },
 ];
 
 const aboutLinks = [
@@ -111,9 +112,11 @@ export default async function Home() {
 
         <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-32">
           <div className="max-w-2xl space-y-8">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary text-white text-xs font-semibold tracking-wide uppercase">
-              Handcrafted in Ghana
-            </div>
+            <HeroPromo>
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary text-white text-xs font-semibold tracking-wide uppercase">
+                Handcrafted in Ghana
+              </div>
+            </HeroPromo>
             <h1 className="text-3xl md:text-4xl lg:text-5xl font-bold text-white leading-[1.1] tracking-tight text-balance">
               Nature&apos;s Care, Handcrafted for You
             </h1>

@@ -440,6 +440,9 @@ export interface RecordOrderInput {
   paid_amount?: number;
   shipping_method?: string;
   shipping_cost?: number;
+  /** Whole-number percent the storefront took off every unit (promo or coupon). */
+  discount_percent?: number;
+  discount_label?: string;
   items: OrderItemInput[];
 }
 
@@ -480,6 +483,21 @@ export async function recordPaidOrder(input: RecordOrderInput) {
     // Decimal in the stored request payload crashes order recording outright.
     // Omitting the keys yields JSON-safe int defaults server-side.
     ...(input.shipping_cost ? { shipping_cost: input.shipping_cost } : {}),
+    // Declares the per-unit discount so PayGlobe records the order at the prices
+    // the customer actually paid; without it the order - and the confirmation
+    // email, SMS and order-tracking total - would show full catalogue price.
+    // Sent only as a whole number from 1 to 100: PayGlobe rejects anything else,
+    // and a rejection at this point (after payment) ends in a refund. Omitting it
+    // is always safe - the order still records, at catalogue prices.
+    ...(typeof input.discount_percent === 'number' &&
+    Number.isInteger(input.discount_percent) &&
+    input.discount_percent >= 1 &&
+    input.discount_percent <= 100
+      ? {
+          discount_percent: input.discount_percent,
+          ...(input.discount_label ? { discount_label: input.discount_label.slice(0, 100) } : {}),
+        }
+      : {}),
     items: input.items.map((i) => ({
       product_id: Number(i.product_id),
       quantity: Number(i.quantity),

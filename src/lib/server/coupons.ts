@@ -55,6 +55,8 @@ export interface AutoPromo {
   percent: number;
   /** Customer-facing label, e.g. "October promo". */
   label: string;
+  /** ISO date the promo starts on (inclusive), when configured. */
+  startsOn?: string;
   /** ISO date the promo is valid through (inclusive), when configured. */
   expiresOn?: string;
 }
@@ -62,10 +64,11 @@ export interface AutoPromo {
 /**
  * Site-wide automatic promotion - applied at checkout with no code.
  *
- * Configured via PROMO_AUTO_PERCENT plus optional PROMO_AUTO_EXPIRES (inclusive
- * ISO date) and PROMO_AUTO_LABEL. Fails closed the same way coupons do: unset or
- * malformed config means no promo. A customer-supplied coupon code takes
- * precedence over this (callers decide precedence; the two never stack).
+ * Configured via PROMO_AUTO_PERCENT plus optional PROMO_AUTO_STARTS and
+ * PROMO_AUTO_EXPIRES (inclusive ISO dates, read as UTC days - which is Ghana
+ * time) and PROMO_AUTO_LABEL. Fails closed the same way coupons do: unset or
+ * malformed config means no promo. While a promo is active, coupon codes are
+ * not accepted (callers enforce this; the two never stack).
  */
 export function resolveAutoPromo(now = new Date()): AutoPromo | null {
   const raw = process.env.PROMO_AUTO_PERCENT;
@@ -74,6 +77,12 @@ export function resolveAutoPromo(now = new Date()): AutoPromo | null {
   const percent = Number(raw);
   if (!Number.isFinite(percent) || percent <= 0 || percent > 100) return null;
 
+  const starts = process.env.PROMO_AUTO_STARTS?.trim();
+  if (starts) {
+    const startsAt = new Date(`${starts}T00:00:00Z`);
+    if (Number.isNaN(startsAt.getTime()) || now < startsAt) return null;
+  }
+
   const expires = process.env.PROMO_AUTO_EXPIRES?.trim();
   if (expires) {
     const expiresAt = new Date(`${expires}T23:59:59Z`);
@@ -81,5 +90,5 @@ export function resolveAutoPromo(now = new Date()): AutoPromo | null {
   }
 
   const label = process.env.PROMO_AUTO_LABEL?.trim() || 'Promotion';
-  return { percent, label, expiresOn: expires || undefined };
+  return { percent, label, startsOn: starts || undefined, expiresOn: expires || undefined };
 }

@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button';
 import { useCartStore, useWishlistStore } from '@/lib/store';
 import { useMounted } from '@/lib/use-mounted';
 import type { CatalogueProduct } from '@/lib/catalogue';
+import { displayPricing } from '@/lib/promo';
+import { usePromo } from '@/components/promo/promo-provider';
 
 export default function ProductCard({ product }: { product: CatalogueProduct }) {
   const { addItem } = useCartStore();
@@ -22,15 +24,13 @@ export default function ProductCard({ product }: { product: CatalogueProduct }) 
   const outOfStock = product.stockStatus === 'out_of_stock' || !product.stock;
   const lowStock = !outOfStock && product.stockStatus === 'low_stock';
 
-  // Per-product sale: compareAtPrice is the original price; price is what the
-  // customer actually pays (and what the whole checkout path charges).
-  const onSale = !!product.compareAtPrice && product.compareAtPrice > product.price;
-  const salePercent = onSale
-    ? Math.round(
-        product.discountPercentage ??
-          ((product.compareAtPrice! - product.price) / product.compareAtPrice!) * 100
-      )
-    : 0;
+  // Was/now prices from the site-wide promo and/or a per-product PayGlobe sale.
+  // Display only: the cart keeps PayGlobe's price (product.price) and checkout
+  // takes the promo off authoritatively.
+  const promo = usePromo();
+  const pricing = displayPricing(product, promo);
+  const onSale = pricing.original !== undefined;
+  const salePercent = pricing.percentOff;
 
   return (
     <div className="group bg-white rounded-2xl border border-[#E7E5E4] overflow-hidden hover:shadow-md transition-shadow">
@@ -82,13 +82,13 @@ export default function ProductCard({ product }: { product: CatalogueProduct }) 
           </h3>
         </Link>
         <div className="mt-2 flex items-center justify-between">
-          <div className="flex items-baseline gap-2">
-            <span className="text-lg font-bold text-[#1C1917]">
-              GH₵{product.price.toFixed(2)}
+          <div className="flex flex-col leading-tight">
+            <span className={`text-lg font-bold ${onSale ? 'text-red-600' : 'text-[#1C1917]'}`}>
+              GH₵{pricing.price.toFixed(2)}
             </span>
             {onSale && (
-              <span className="text-sm text-gray-400 line-through">
-                GH₵{product.compareAtPrice!.toFixed(2)}
+              <span className="text-xs text-gray-400">
+                Was <span className="line-through">GH₵{pricing.original!.toFixed(2)}</span>
               </span>
             )}
           </div>

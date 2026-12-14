@@ -69,11 +69,12 @@ test('couponDiscount takes a percent off and rounds to 2dp', () => {
 });
 
 function withPromo(
-  env: { percent?: string; expires?: string; label?: string },
+  env: { percent?: string; starts?: string; expires?: string; label?: string },
   fn: () => void
 ) {
   const prev = {
     percent: process.env.PROMO_AUTO_PERCENT,
+    starts: process.env.PROMO_AUTO_STARTS,
     expires: process.env.PROMO_AUTO_EXPIRES,
     label: process.env.PROMO_AUTO_LABEL,
   };
@@ -82,12 +83,14 @@ function withPromo(
     else process.env[key] = value;
   };
   set('PROMO_AUTO_PERCENT', env.percent);
+  set('PROMO_AUTO_STARTS', env.starts);
   set('PROMO_AUTO_EXPIRES', env.expires);
   set('PROMO_AUTO_LABEL', env.label);
   try {
     fn();
   } finally {
     set('PROMO_AUTO_PERCENT', prev.percent);
+    set('PROMO_AUTO_STARTS', prev.starts);
     set('PROMO_AUTO_EXPIRES', prev.expires);
     set('PROMO_AUTO_LABEL', prev.label);
   }
@@ -122,5 +125,30 @@ test('resolveAutoPromo without expiry never expires and defaults the label', () 
     assert.equal(p?.percent, 25);
     assert.equal(p?.label, 'Promotion');
     assert.equal(p?.expiresOn, undefined);
+  });
+});
+
+test('resolveAutoPromo stays off until its start date, then runs through its last day', () => {
+  const christmas = {
+    percent: '10',
+    starts: '2026-12-14',
+    expires: '2027-01-05',
+    label: 'Christmas Sale',
+  };
+  withPromo(christmas, () => {
+    assert.equal(resolveAutoPromo(new Date('2026-12-13T23:59:59Z')), null);
+    const first = resolveAutoPromo(new Date('2026-12-14T00:00:00Z'));
+    assert.equal(first?.percent, 10);
+    assert.equal(first?.label, 'Christmas Sale');
+    assert.equal(first?.startsOn, '2026-12-14');
+    assert.equal(first?.expiresOn, '2027-01-05');
+    assert.ok(resolveAutoPromo(new Date('2027-01-05T23:59:59Z')));
+    assert.equal(resolveAutoPromo(new Date('2027-01-06T00:00:00Z')), null);
+  });
+});
+
+test('resolveAutoPromo fails closed on a malformed start date', () => {
+  withPromo({ percent: '10', starts: 'next monday' }, () => {
+    assert.equal(resolveAutoPromo(NOW), null);
   });
 });

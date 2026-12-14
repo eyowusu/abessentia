@@ -12,7 +12,8 @@ import { initializeTransaction, type PaystackOrderMetadata } from '@/lib/server/
 import { resolveCallbackUrl, withQueryParam } from '@/lib/server/site';
 import { getDeliveryInfo, validateShipping, SHIPPING_LIMITS } from '@/lib/shipping';
 import { EMAIL_RE } from '@/lib/validation';
-import { couponDiscount, resolveAutoPromo, resolveCoupon } from '@/lib/server/coupons';
+import { resolveAutoPromo, resolveCoupon } from '@/lib/server/coupons';
+import { promoOrderDiscount } from '@/lib/promo';
 import { OrderLimitError } from '@/lib/order-limits';
 import { RATE_LIMITS, rateLimit, rateLimitedResponse } from '@/lib/server/rate-limit';
 
@@ -123,7 +124,22 @@ export async function POST(request: NextRequest) {
     let discount = 0;
     let appliedCoupon: string | undefined;
     let appliedPromo: string | undefined;
+    let discountPercent: number | undefined;
+    let discountLabel: string | undefined;
+    const promo = resolveAutoPromo();
     if (typeof coupon === 'string' && coupon.trim()) {
+      // Codes are not accepted while the site-wide promo runs: its discount is
+      // already in every price shown, and the two must never stack. Rejected
+      // rather than ignored, so the customer is never charged a different amount
+      // from the one their cart showed with the code applied.
+      if (promo) {
+        return NextResponse.json(
+          {
+            error: `Coupon codes cannot be combined with the ${promo.label}. Remove the code and try again - the ${promo.percent}% discount is applied automatically.`,
+          },
+          { status: 400 }
+        );
+      }
       const resolved = resolveCoupon(coupon);
       if (!resolved) {
         return NextResponse.json(
@@ -131,22 +147,25 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         );
       }
-      discount = couponDiscount(priced.subtotal, resolved.percent);
+      discount = promoOrderDiscount(priced.items, resolved.percent);
       appliedCoupon = resolved.code;
-    } else {
-      // Site-wide promo applies only when no code is used: the two must never
-      // stack into an unintended combined discount.
-      const promo = resolveAutoPromo();
-      if (promo) {
-        discount = couponDiscount(priced.subtotal, promo.percent);
-        appliedPromo = promo.label;
-      }
+      discountPercent = resolved.percent;
+      discountLabel = `Coupon ${resolved.code}`;
+    } else if (promo) {
+      discount = promoOrderDiscount(priced.items, promo.percent);
+      appliedPromo = promo.label;
+      discountPercent = promo.percent;
+      discountLabel = promo.label;
     }
+    // Both discounts are taken per unit (see lib/promo.ts): the charge is the sum
+    // of the discounted unit prices, which is exactly how PayGlobe re-prices the
+    // order when it is told the percent - so the recorded order, the customer's
+    // confirmation and the Paystack charge all carry the same total.
 
-    // No delivery fee is charged online - within Ghana the rider collects their own
-    // fee from the customer in person, and international shipping is quoted by the
-    // merchant after the order. The zone still travels with the order so the merchant
-    // knows the destination band, and the customer is charged the subtotal alone.
+    // No delivery fee is charged online - the merchant communicates the delivery
+    // fee (or, abroad, the shipping cost) to the customer after the order. The zone
+    // still travels with the order so the merchant knows the destination band, and
+    // the customer is charged the subtotal alone.
     const shipping = getDeliveryInfo(destination.state, destination.country);
     const orderTotal = Number((priced.subtotal - discount).toFixed(2));
     const amountMinor = Math.round(orderTotal * 100);
@@ -184,6 +203,8 @@ export async function POST(request: NextRequest) {
       coupon_code: appliedCoupon,
       promo_label: appliedPromo,
       discount_minor: Math.round(discount * 100),
+      discount_percent: discountPercent,
+      discount_label: discountLabel,
       shipping_method: `standard-${shipping.zone}`,
       shipping_cost: 0,
       customer_name: capped(customer_name, 200),

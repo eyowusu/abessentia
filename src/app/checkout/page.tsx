@@ -13,6 +13,8 @@ import { apiError } from '@/lib/errors';
 import { GHANA_REGIONS, getDeliveryInfo, validateShipping } from '@/lib/shipping';
 import { HOME_COUNTRY, countryName } from '@/lib/countries';
 import { CountrySelect } from '@/components/ui/country-select';
+import { promoOrderDiscount, promoUnitPrice } from '@/lib/promo';
+import { usePromo } from '@/components/promo/promo-provider';
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -20,7 +22,7 @@ export default function CheckoutPage() {
   const mounted = useMounted();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [autoPromo, setAutoPromo] = useState<{ percent: number; label: string } | null>(null);
+  const autoPromo = usePromo();
 
   const [formData, setFormData] = useState({
     email: '',
@@ -47,29 +49,24 @@ export default function CheckoutPage() {
 
   const isDomestic = formData.country === HOME_COUNTRY;
 
-  // No delivery fee is charged online: within Ghana the rider collects their own fee
-  // from the customer in person on delivery, and international shipping is quoted
-  // after the order. The zone lookup only drives the estimate shown here; the order
-  // total charged through Paystack is the subtotal alone.
-  // Site-wide promo status - public info, preview only.
-  useEffect(() => {
-    axios
-      .get('/api/coupon/validate')
-      .then((res) => res.data?.active && setAutoPromo(res.data))
-      .catch(() => {});
-  }, []);
-
+  // No delivery fee is charged online: the delivery fee (or, abroad, the shipping
+  // cost) is communicated to the customer after the order. The zone lookup only
+  // drives the estimate shown here; the order total charged through Paystack is
+  // the subtotal alone.
   const subtotal = getTotalPrice();
   const shipping = getDeliveryInfo(formData.state, formData.country);
   // Preview only - the server re-resolves the code and recomputes this figure
-  // against live PayGlobe prices at initiation. A coupon takes precedence over
-  // the auto promo; they never stack.
-  const discount = coupon
-    ? Number(((subtotal * coupon.percent) / 100).toFixed(2))
-    : autoPromo
-      ? Number(((subtotal * autoPromo.percent) / 100).toFixed(2))
+  // against live PayGlobe prices at initiation. While the site-wide promo runs,
+  // coupon codes are not accepted (the server rejects them too); the promo comes
+  // off per unit, matching the sale prices.
+  const discount = autoPromo
+    ? promoOrderDiscount(items, autoPromo.percent)
+    : coupon
+      ? promoOrderDiscount(items, coupon.percent)
       : 0;
   const orderTotal = subtotal - discount;
+  const unitPrice = (price: number) =>
+    autoPromo ? promoUnitPrice(price, autoPromo.percent) : price;
 
   const handleCheckout = async () => {
     setLoading(true);
@@ -127,7 +124,7 @@ export default function CheckoutPage() {
         shipping_phone: destination.phone,
         // Sent as a hint only; initiate re-validates the code and rejects the
         // checkout if it is unknown or expired rather than charging full price.
-        coupon: coupon?.code,
+        coupon: autoPromo ? undefined : coupon?.code,
         items: items.map(item => ({
           product_id: item.productId,
           quantity: item.quantity,
@@ -392,7 +389,14 @@ export default function CheckoutPage() {
                         <p className="font-bold text-lg text-foreground">{item.name}</p>
                         <p className="text-sm text-gray-600">Quantity: {item.quantity}</p>
                       </div>
-                      <p className="text-xl font-bold text-primary">GH₵{(item.price * item.quantity).toFixed(2)}</p>
+                      <div className="text-right">
+                        <p className="text-xl font-bold text-primary">GH₵{(unitPrice(item.price) * item.quantity).toFixed(2)}</p>
+                        {autoPromo && (
+                          <p className="text-sm text-gray-400">
+                            Was <span className="line-through">GH₵{(item.price * item.quantity).toFixed(2)}</span>
+                          </p>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -417,10 +421,12 @@ export default function CheckoutPage() {
 
                 <div className="space-y-4 mb-6">
                   <div className="flex justify-between text-gray-600">
-                    <span>Subtotal ({getTotalItems()} {getTotalItems() === 1 ? 'item' : 'items'})</span>
+                    <span>
+                      {autoPromo ? 'Original price' : 'Subtotal'} ({getTotalItems()} {getTotalItems() === 1 ? 'item' : 'items'})
+                    </span>
                     <span className="font-semibold text-foreground">GH₵{subtotal.toFixed(2)}</span>
                   </div>
-                  {coupon && discount > 0 && (
+                  {!autoPromo && coupon && discount > 0 && (
                     <div className="flex justify-between items-center text-green-700">
                       <span className="flex items-center gap-2">
                         Coupon {coupon.code} ({coupon.percent}% off)
@@ -435,7 +441,7 @@ export default function CheckoutPage() {
                       <span>-GH₵{discount.toFixed(2)}</span>
                     </div>
                   )}
-                  {!coupon && autoPromo && discount > 0 && (
+                  {autoPromo && discount > 0 && (
                     <div className="flex justify-between text-green-700">
                       <span>{autoPromo.label} ({autoPromo.percent}% off)</span>
                       <span>-GH₵{discount.toFixed(2)}</span>
@@ -450,30 +456,22 @@ export default function CheckoutPage() {
                         </span>
                       )}
                     </span>
-                    {!isDomestic ? (
-                      <span className="text-secondary font-medium text-right">
-                        Quoted after order
-                      </span>
-                    ) : !formData.state ? (
-                      <span className="text-gray-400 text-sm">Select a region</span>
-                    ) : (
-                      <span className="text-secondary font-medium text-right">
-                        Paid to rider
-                      </span>
-                    )}
+                    <span className="text-secondary font-medium text-right">
+                      Communicated after order
+                    </span>
                   </div>
                   <div className="flex justify-between text-gray-600">
                     <span>Tax</span>
                     <span className="text-secondary font-medium">Included</span>
                   </div>
 
-                  {/* The customer must know a rider fee exists and is settled at the
-                      door, but the amount is the rider's own - merchant policy is not
-                      to publish a figure, so none is shown. */}
+                  {/* The customer must know a delivery fee exists and is not part of
+                      this payment - merchant policy is to communicate the figure
+                      after the order, so none is shown. */}
                   <p className="text-xs text-gray-500 bg-secondary/5 rounded-xl p-3">
                     {isDomestic
-                      ? 'No delivery charge is added to this payment. You pay the delivery fee directly to the rider when your order arrives.'
-                      : 'International shipping is not included in this payment. We will contact you with the shipping cost before your order is dispatched.'}
+                      ? 'Delivery is not included in this payment. We will communicate the delivery fee to you after your order is placed.'
+                      : 'International shipping is not included in this payment. We will communicate the shipping cost to you after your order is placed.'}
                   </p>
 
                   <div className="border-t border-border pt-4">

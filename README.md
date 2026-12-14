@@ -12,7 +12,7 @@ The public storefront for AB Essentia — a Ghanaian natural-beauty brand sellin
 - **Order fulfilment** — success-page call + signed Paystack webhook + daily reconciliation sweep, all idempotent
 - **Order tracking** — look up by order number or payment reference + email
 - **Account** — passwordless sign-in (emailed one-time code) showing full order history
-- **Coupons & promos** — server-validated codes plus an optional site-wide automatic promo
+- **Coupons & promos** — server-validated codes plus an optional site-wide automatic promo (dated, with was/now prices, a scrolling ribbon, hero countdown and toast while it runs)
 
 ## Tech Stack
 
