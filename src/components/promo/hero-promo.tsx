@@ -5,7 +5,7 @@ import { Gift } from 'lucide-react';
 import { formatPromoDate, promoEndsAt } from '@/lib/promo';
 import { usePromo } from './promo-provider';
 
-function Countdown({ endsAt }: { endsAt: Date }) {
+export function Countdown({ endsAt }: { endsAt: Date }) {
   // The clock is only known in the browser, so nothing is rendered until the
   // first tick - rendering a time on the server would mismatch on hydration.
   const [now, setNow] = useState<number | null>(null);

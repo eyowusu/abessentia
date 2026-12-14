@@ -44,7 +44,15 @@ export function PromoToast() {
     } catch {}
   };
 
-  if (!promo || !open || QUIET_PATHS.some((path) => pathname.startsWith(path))) return null;
+  // The homepage already carries the ribbon, the hero countdown and the video
+  // spotlight - a fourth announcement there is noise, not emphasis.
+  if (
+    !promo ||
+    !open ||
+    pathname === '/' ||
+    QUIET_PATHS.some((path) => pathname.startsWith(path))
+  )
+    return null;
 
   const ends = promo.expiresOn ? formatPromoDate(promo.expiresOn) : '';
 

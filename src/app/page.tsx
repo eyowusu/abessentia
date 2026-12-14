@@ -9,6 +9,7 @@ import { getCategories, getFeatured, getTrending, getBundles } from '@/lib/serve
 import { selectHomeProductSections } from '@/lib/product-sections';
 import { whatsappUrl } from '@/lib/config';
 import { HeroPromo } from '@/components/promo/hero-promo';
+import { PromoSpotlight } from '@/components/promo/promo-spotlight';
 
 export const metadata: Metadata = {
   title: 'AB Essentia — Natural Beauty, Handcrafted in Ghana',
@@ -140,6 +141,10 @@ export default async function Home() {
           </div>
         </div>
       </section>
+
+      {/* Sale spotlight: the announcement video beside the live countdown.
+          Renders nothing outside the promo window. */}
+      <PromoSpotlight />
 
       {/* Product Categories */}
       <section className="py-14 px-4 sm:px-6 lg:px-8 bg-muted">
